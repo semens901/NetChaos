@@ -5,17 +5,9 @@
             "name": "Debug NetChaos",
             "type": "lldb",
             "request": "launch",
-            "cargo": {
-                "args": [
-                    "build"
-                ],
-                "cwd": "${workspaceFolder}"
-            },
-            "args": [],
-            "cwd": "${workspaceFolder}",
-            "sourceLanguages": [
-                "rust"
-            ]
+            "program": "${workspaceFolder}/build/netchaos",
+            "args": ["--help"],
+            "cwd": "${workspaceFolder}"
         }
     ]
 }
