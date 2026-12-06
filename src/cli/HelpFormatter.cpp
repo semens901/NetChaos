@@ -21,7 +21,7 @@ void printHelp(std::ostream& out, std::optional<application::CommandKind> comman
 {
     if (!command) {
         out << "NetChaos tests client applications under unstable network conditions.\n"
-               "Stage 3 validates arguments only; network operations are not implemented.\n\n"
+               "Use apply and reset only on the designated test interface in an isolated VM.\n\n"
                "Usage: netchaos <command> --interface <name> [options]\n"
                "       netchaos (--help|-h)\n\n"
                "Commands (each requires --interface):\n"
@@ -39,8 +39,10 @@ void printHelp(std::ostream& out, std::optional<application::CommandKind> comman
         out << " [--delay <duration>] [--jitter <duration>] [--loss <percent>]";
     }
     out << "\n       netchaos " << name << " (--help|-h)\n\n"
-           "Stage 3 validates arguments only; the network operation is not implemented.\n\n"
            "  --interface <name>   Required, nonempty network interface name.\n";
+    if (*command != application::CommandKind::Status) {
+        out << "This command can change the network. Use it only on the designated test interface in an isolated VM.\n";
+    }
     if (*command == application::CommandKind::Apply) {
         out << "  --delay <duration>   Whole number with ms or s, from 0ms to 60s inclusive.\n"
                "  --jitter <duration>  Same format and range; requires a positive --delay.\n"

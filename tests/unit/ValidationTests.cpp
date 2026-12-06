@@ -21,6 +21,13 @@ TEST_CASE("Domain enforces inclusive duration limits and exclusive loss limit", 
     CHECK(domain::validate({1ms, std::nullopt, domain::PacketLoss{101, "42"}}) == Error::LossOutOfRange);
 }
 
+TEST_CASE("Validated settings reject malformed fractional digits from non-CLI callers", "[domain]")
+{
+    const auto invalid = domain::ValidatedNetworkSettings::from({1ms, {}, domain::PacketLoss{5, "1%"}});
+    REQUIRE(std::holds_alternative<domain::ValidationError>(invalid));
+    CHECK(std::get<domain::ValidationError>(invalid) == domain::ValidationError::InvalidLossDigits);
+}
+
 TEST_CASE("Domain checks combinations of omitted, zero and positive effects", "[domain]")
 {
     using Error = domain::ValidationError;

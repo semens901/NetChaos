@@ -6,6 +6,10 @@ add_library(netchaos_core STATIC
     src/cli/CliParser.cpp
     src/cli/HelpFormatter.cpp
     src/domain/Validation.cpp
+    src/infrastructure/linux/PosixProcessRunner.cpp
+    src/infrastructure/linux/TcCommandBuilder.cpp
+    src/infrastructure/linux/TcNetworkController.cpp
+    src/infrastructure/linux/TcStatusParser.cpp
 )
 target_include_directories(netchaos_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 
@@ -23,17 +27,26 @@ if(BUILD_TESTING)
     )
     FetchContent_MakeAvailable(Catch2)
 
+    add_executable(netchaos_process_helper tests/ProcessHelper.cpp)
     add_executable(netchaos_unit_tests
         tests/unit/ApplicationTests.cpp
         tests/unit/CliParserTests.cpp
+        tests/unit/ProcessRunnerTests.cpp
+        tests/unit/TcCommandBuilderTests.cpp
+        tests/unit/TcStatusTests.cpp
+        tests/unit/TcMutationTests.cpp
         tests/unit/ValidationTests.cpp
     )
+    target_compile_definitions(netchaos_unit_tests PRIVATE
+        NETCHAOS_PROCESS_HELPER="$<TARGET_FILE:netchaos_process_helper>"
+    )
+    add_dependencies(netchaos_unit_tests netchaos_process_helper)
     target_link_libraries(netchaos_unit_tests PRIVATE netchaos_core Catch2::Catch2WithMain)
-    list(APPEND netchaos_targets netchaos_unit_tests)
+    list(APPEND netchaos_targets netchaos_unit_tests netchaos_process_helper)
 
     list(APPEND CMAKE_MODULE_PATH "${catch2_SOURCE_DIR}/extras")
     include(Catch)
-    catch_discover_tests(netchaos_unit_tests)
+    catch_discover_tests(netchaos_unit_tests PROPERTIES TIMEOUT 15)
 
     add_test(NAME netchaos.cli
         COMMAND "${CMAKE_COMMAND}" "-DNETCHAOS=$<TARGET_FILE:netchaos>"

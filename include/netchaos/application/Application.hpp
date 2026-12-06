@@ -1,5 +1,6 @@
 #pragma once
 
+#include "netchaos/application/INetworkController.hpp"
 #include "netchaos/domain/NetworkSettings.hpp"
 #include "netchaos/domain/Validation.hpp"
 
@@ -24,12 +25,8 @@ struct ResetCommand {
 
 using Command = std::variant<ApplyCommand, StatusCommand, ResetCommand>;
 
-struct NotImplemented {
-    CommandKind command;
-};
+using ExecutionResult = std::variant<NetworkStatus, Applied, ResetState, NetworkError, domain::ValidationError>;
 
-using ExecutionResult = std::variant<NotImplemented, domain::ValidationError>;
-
-ExecutionResult dispatch(const Command& command);
+ExecutionResult dispatch(const Command& command, INetworkController& controller);
 
 } // namespace netchaos::application

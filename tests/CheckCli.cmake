@@ -30,10 +30,9 @@ foreach(flag IN ITEMS -h --help)
     endforeach()
 endforeach()
 
-check_cli(1 "" "apply: network operation is not implemented" apply --interface=nonexistent-example --delay 200ms --jitter 300ms)
-check_cli(1 "" "apply: network operation is not implemented" apply --interface=nonexistent-example --loss 99.999999999999999999)
-check_cli(1 "" "status: network operation is not implemented" status --interface=nonexistent-example)
-check_cli(1 "" "reset: network operation is not implemented" reset --interface=nonexistent-example)
+check_cli(1 "" "rounds to 100% in netem" apply --interface=example --loss 99.999999999999999999)
+check_cli(1 "" "invalid Linux interface name" apply --interface=nonexistent-example --delay 200ms --jitter 300ms)
+check_cli(1 "" "reset on nonexistent-example: invalid Linux interface name" reset --interface=nonexistent-example)
 
 check_cli(2 "" "specify a command")
 check_cli(2 "" "unknown command" unknown)

@@ -1,5 +1,7 @@
 #include "netchaos/domain/Validation.hpp"
 
+#include <utility>
+
 namespace netchaos::domain {
 namespace {
 
@@ -21,6 +23,9 @@ std::optional<ValidationError> validate(const NetworkSettings& settings)
     if (settings.loss && settings.loss->wholePercent >= 100) {
         return ValidationError::LossOutOfRange;
     }
+    if (settings.loss && settings.loss->fractionalDigits.find_first_not_of("0123456789") != std::string::npos) {
+        return ValidationError::InvalidLossDigits;
+    }
 
     const bool positiveDelay = settings.delay && *settings.delay > Delay::zero();
     if (settings.jitter && !positiveDelay) {
@@ -32,6 +37,24 @@ std::optional<ValidationError> validate(const NetworkSettings& settings)
         return ValidationError::NoPositiveEffect;
     }
     return std::nullopt;
+}
+
+ValidatedNetworkSettings::ValidatedNetworkSettings(NetworkSettings settings)
+    : settings_(std::move(settings))
+{
+}
+
+std::variant<ValidatedNetworkSettings, ValidationError> ValidatedNetworkSettings::from(NetworkSettings settings)
+{
+    if (const auto error = validate(settings)) {
+        return *error;
+    }
+    return ValidatedNetworkSettings{std::move(settings)};
+}
+
+const NetworkSettings& ValidatedNetworkSettings::settings() const noexcept
+{
+    return settings_;
 }
 
 } // namespace netchaos::domain
