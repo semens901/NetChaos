@@ -162,12 +162,16 @@ std::string canonicalHandle(std::string_view major)
 SnapshotResult parseTcQdisc(std::string_view output)
 {
     QdiscSnapshot snapshot;
+    bool sawChild = false;
     while (!output.empty()) {
         const auto newline = output.find('\n');
         const auto row = words(output.substr(0, newline));
         output.remove_prefix(newline == std::string_view::npos ? output.size() : newline + 1);
         if (row.empty()) {
             continue;
+        }
+        if (newline == std::string_view::npos) {
+            return NetworkError{NetworkErrorKind::Parse, "unterminated tc qdisc record"};
         }
         if (row.size() < 4 || row[0] != "qdisc" || row[1].empty() ||
             row[1].find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") !=
@@ -189,6 +193,7 @@ SnapshotResult parseTcQdisc(std::string_view output)
             if (handle == netChaosQdiscHandle) {
                 return NetworkError{NetworkErrorKind::Conflict, "reserved handle 1a: is attached below another queue"};
             }
+            sawChild = sawChild || (row[1] != "ingress" && row[1] != "clsact");
             snapshot.hasOtherQueues = true;
             continue;
         }
@@ -206,6 +211,9 @@ SnapshotResult parseTcQdisc(std::string_view output)
         }
         snapshot.isDefaultRoot = handle == "0:" && implicitDefaultRoot(row);
         snapshot.status.root = application::QdiscIdentity{std::string(row[1]), std::move(handle)};
+    }
+    if (sawChild && !snapshot.status.root) {
+        return NetworkError{NetworkErrorKind::Parse, "tc listed a child qdisc without a root"};
     }
     return snapshot;
 }

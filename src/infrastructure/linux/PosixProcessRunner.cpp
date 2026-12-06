@@ -2,6 +2,9 @@
 
 #include <array>
 #include <cerrno>
+#include <chrono>
+#include <csignal>
+#include <limits>
 #include <optional>
 
 #include <fcntl.h>
@@ -12,6 +15,51 @@
 
 namespace netchaos::infrastructure {
 namespace {
+
+using Clock = std::chrono::steady_clock;
+using namespace std::chrono_literals;
+
+int remainingMillis(Clock::time_point deadline)
+{
+    const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - Clock::now()).count();
+    if (remaining <= 0) {
+        return 0;
+    }
+    return remaining > std::numeric_limits<int>::max() ? std::numeric_limits<int>::max() : static_cast<int>(remaining);
+}
+
+std::optional<RunnerError> waitUntil(pid_t child, int& status, Clock::time_point deadline)
+{
+    while (true) {
+        const auto waited = waitpid(child, &status, WNOHANG);
+        if (waited == child) {
+            return std::nullopt;
+        }
+        if (waited < 0 && errno != EINTR) {
+            return RunnerError{RunnerStep::Wait, errno};
+        }
+        const int remaining = remainingMillis(deadline);
+        if (!remaining) {
+            return RunnerError{RunnerStep::Wait, ETIMEDOUT};
+        }
+        if (waited == 0 && poll(nullptr, 0, remaining < 10 ? remaining : 10) < 0 && errno != EINTR) {
+            return RunnerError{RunnerStep::Wait, errno};
+        }
+    }
+}
+
+void stopChild(pid_t child)
+{
+    // A privileged descendant or an uninterruptible child need not exit on request.
+    // Bound cleanup as well, and never infer a failed network write from a timeout.
+    int status;
+    const auto error = waitUntil(child, status, Clock::now());
+    if (!error || error->error == ECHILD) {
+        return;
+    }
+    kill(child, SIGKILL);
+    waitUntil(child, status, Clock::now() + 100ms);
+}
 
 class Fd {
 public:
@@ -92,14 +140,19 @@ int prepareActions(SpawnActions& actions, const Pipe& out, const Pipe& err)
     return posix_spawn_file_actions_adddup2(&actions.value, err.writeEnd.get(), STDERR_FILENO);
 }
 
-std::optional<RunnerError> drain(Fd& out, Fd& err, ProcessResult& result)
+std::optional<RunnerError> drain(Fd& out, Fd& err, ProcessResult& result, Clock::time_point deadline)
 {
+    constexpr std::size_t maxStreamSize = 4 * 1024 * 1024;
     const std::array<Fd*, 2> ends{&out, &err};
     const std::array<std::string*, 2> texts{&result.stdoutText, &result.stderrText};
     std::array<char, 8192> buffer{};
     while (out.get() >= 0 || err.get() >= 0) {
         pollfd watched[] = {{out.get(), POLLIN, 0}, {err.get(), POLLIN, 0}};
-        if (poll(watched, 2, -1) < 0) {
+        const int remaining = remainingMillis(deadline);
+        if (!remaining) {
+            return RunnerError{RunnerStep::Poll, ETIMEDOUT};
+        }
+        if (poll(watched, 2, remaining) < 0) {
             if (errno == EINTR) {
                 continue;
             }
@@ -115,6 +168,9 @@ std::optional<RunnerError> drain(Fd& out, Fd& err, ProcessResult& result)
             // One read per ready pipe, including on HUP (there can still be data).
             const auto count = read(ends[i]->get(), buffer.data(), buffer.size());
             if (count > 0) {
+                if (static_cast<std::size_t>(count) > maxStreamSize - texts[i]->size()) {
+                    return RunnerError{RunnerStep::Read, EFBIG};
+                }
                 texts[i]->append(buffer.data(), static_cast<std::size_t>(count));
             } else if (count == 0) {
                 ends[i]->reset();
@@ -169,19 +225,20 @@ ProcessResult PosixProcessRunner::run(const std::string& executable, const std::
     err.writeEnd.reset();
 
     ProcessResult result{Exited{0}, {}, {}};
-    const auto ioError = drain(out.readEnd, err.readEnd, result);
+    const auto deadline = Clock::now() + timeout_;
+    const auto ioError = drain(out.readEnd, err.readEnd, result, deadline);
     out.readEnd.reset();
     err.readEnd.reset();
 
     int status;
-    pid_t waited;
-    do {
-        waited = waitpid(child, &status, 0);
-    } while (waited < 0 && errno == EINTR);
-    if (waited < 0) {
-        result.outcome = RunnerError{RunnerStep::Wait, errno};
-    } else if (ioError) {
+    if (ioError) {
+        stopChild(child);
         result.outcome = *ioError;
+    } else if (const auto error = waitUntil(child, status, deadline)) {
+        if (error->error != ECHILD) {
+            stopChild(child);
+        }
+        result.outcome = *error;
     } else if (WIFEXITED(status)) {
         result.outcome = Exited{WEXITSTATUS(status)};
     } else if (WIFSIGNALED(status)) {

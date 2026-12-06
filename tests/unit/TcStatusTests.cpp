@@ -73,7 +73,7 @@ TEST_CASE("Status distinguishes a foreign queue, missing root and ambiguous outp
         REQUIRE(std::holds_alternative<app::NetworkError>(parsed));
         CHECK(std::get<app::NetworkError>(parsed).kind == app::NetworkErrorKind::Parse);
     }
-    for (const char* output : {"qdisc fq_codel 1A: root", "qdisc netem 1a: parent 20:1 limit 1000 delay 5ms"}) {
+    for (const char* output : {"qdisc fq_codel 1A: root\n", "qdisc netem 1a: parent 20:1 limit 1000 delay 5ms\n"}) {
         CAPTURE(output);
         const auto parsed = infra::parseTcQdisc(output);
         REQUIRE(std::holds_alternative<app::NetworkError>(parsed));
@@ -100,4 +100,15 @@ TEST_CASE("Controller status calls tc without sudo and handles diagnostics", "[s
     const auto calls = runner.calls;
     CHECK(std::get<app::NetworkError>(controller.status("fixture0-name-that-is-too-long")).kind == app::NetworkErrorKind::InvalidInterface);
     CHECK(runner.calls == calls);
+}
+
+TEST_CASE("Status rejects incomplete qdisc listings", "[status]")
+{
+    for (const auto* output : {"qdisc fq_codel 0: root", "qdisc netem 1a: root limit 1000 delay 5ms",
+                               "qdisc pfifo 7: parent 1a:1 limit 5p\n"}) {
+        CAPTURE(output);
+        const auto parsed = infra::parseTcQdisc(output);
+        REQUIRE(std::holds_alternative<app::NetworkError>(parsed));
+        CHECK(std::get<app::NetworkError>(parsed).kind == app::NetworkErrorKind::Parse);
+    }
 }

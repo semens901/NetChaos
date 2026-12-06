@@ -1,7 +1,10 @@
 #include <csignal>
+#include <chrono>
 #include <iostream>
 #include <string>
 #include <string_view>
+#include <thread>
+#include <unistd.h>
 
 int main(int argc, char* argv[])
 {
@@ -31,6 +34,15 @@ int main(int argc, char* argv[])
         std::cerr << "before signal\n";
         std::raise(SIGKILL);
         return 3;
+    }
+    if (mode == "slow-output" || mode == "slow-after-eof") {
+        std::cerr << "before wait\n";
+        if (mode == "slow-after-eof") {
+            close(STDOUT_FILENO);
+            close(STDERR_FILENO);
+        }
+        std::this_thread::sleep_for(std::chrono::seconds{3});
+        return 0;
     }
     return 127;
 }

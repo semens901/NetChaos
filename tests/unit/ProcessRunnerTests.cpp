@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cerrno>
+#include <chrono>
 #include <csignal>
 
 namespace infra = netchaos::infrastructure;
@@ -56,4 +57,20 @@ TEST_CASE("Runner drains both streams beyond pipe capacity", "[process]")
     CHECK(std::get<infra::Exited>(result.outcome).code == 0);
     CHECK(result.stdoutText == std::string(1024 * 1024, 'o'));
     CHECK(result.stderrText == std::string(1024 * 1024, 'e'));
+}
+
+TEST_CASE("Runner has a deadline both with open pipes and after EOF", "[process]")
+{
+    using namespace std::chrono_literals;
+    for (const auto* mode : {"slow-output", "slow-after-eof"}) {
+        CAPTURE(mode);
+        infra::PosixProcessRunner runner(500ms);
+        const auto start = std::chrono::steady_clock::now();
+        const auto result = runner.run(NETCHAOS_PROCESS_HELPER, {mode});
+        const auto* error = std::get_if<infra::RunnerError>(&result.outcome);
+        REQUIRE(error != nullptr);
+        CHECK(error->error == ETIMEDOUT);
+        CHECK(result.stderrText == "before wait\n");
+        CHECK(std::chrono::steady_clock::now() - start < 2s);
+    }
 }

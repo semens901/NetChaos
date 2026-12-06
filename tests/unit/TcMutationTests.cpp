@@ -186,3 +186,34 @@ TEST_CASE("Reset does not retry failed deletion or report success without readba
     REQUIRE(unconfirmed.calls.size() == 5);
     CHECK(unconfirmed.calls.back().executable == "/usr/bin/tc");
 }
+
+TEST_CASE("Apply does not confirm a change that leaves the old effects in place", "[mutation]")
+{
+    ScriptedRunner runner({success(active), success(), success(), success(), success(active)});
+    infra::TcNetworkController controller(runner, fixtureIndex);
+    checkError(controller.apply("fixture0", validated({150ms, 10ms, {}})), app::NetworkErrorKind::Unconfirmed);
+    CHECK(runner.calls.size() == 5);
+}
+
+TEST_CASE("Apply verifies effects at tc display precision", "[mutation]")
+{
+    const auto settings = validated({1234ms, 0ms, domain::PacketLoss{1, "234567"}});
+    const auto* readback = "qdisc netem 1a: root limit 1000 delay 1.23s loss 1.23457%\n";
+    ScriptedRunner runner({success(baseline), success(), success(), success(), success(readback)});
+    infra::TcNetworkController controller(runner, fixtureIndex);
+    const auto result = controller.apply("fixture0", settings);
+    REQUIRE(std::holds_alternative<app::Applied>(result));
+    CHECK(std::get<app::Applied>(result).effects.loss == "1.23457%");
+}
+
+TEST_CASE("Reset does not confirm an unexpected final queue state", "[mutation]")
+{
+    for (const auto* readback : {"qdisc fq_codel 2a: root\n", "qdisc noqueue 0: root\nqdisc clsact ffff: parent ffff:fff1\n"}) {
+        CAPTURE(readback);
+        ScriptedRunner runner({success(active), success(), success(), success(), success(readback)});
+        infra::TcNetworkController controller(runner, fixtureIndex);
+        checkError(controller.reset("fixture0"), app::NetworkErrorKind::Unconfirmed);
+        REQUIRE(runner.calls.size() == 5);
+        CHECK(runner.calls.back().executable == "/usr/bin/tc");
+    }
+}

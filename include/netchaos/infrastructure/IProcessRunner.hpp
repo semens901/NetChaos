@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <string>
 #include <variant>
 #include <vector>
@@ -26,7 +27,11 @@ public:
 
 class PosixProcessRunner final : public IProcessRunner {
 public:
+    explicit PosixProcessRunner(std::chrono::milliseconds timeout = std::chrono::seconds{10}) : timeout_(timeout) {}
     ProcessResult run(const std::string& executable, const std::vector<std::string>& arguments) override;
+
+private:
+    std::chrono::milliseconds timeout_;
 };
 
 } // namespace netchaos::infrastructure

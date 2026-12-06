@@ -2,9 +2,15 @@
 
 #include "netchaos/infrastructure/TcCommandBuilder.hpp"
 
-#include <cerrno>
 #include <array>
+#include <cerrno>
+#include <cmath>
+#include <cstdint>
+#include <iomanip>
+#include <limits>
+#include <locale>
 #include <net/if.h>
+#include <sstream>
 #include <string_view>
 #include <system_error>
 #include <utility>
@@ -28,6 +34,61 @@ NetworkError lossError(TcBuildError error)
 bool blank(std::string_view value)
 {
     return value.find_first_not_of(" \t\r\n") == std::string_view::npos;
+}
+
+std::optional<double> decimalValue(std::string_view text)
+{
+    std::istringstream input{std::string(text)};
+    input.imbue(std::locale::classic());
+    double value;
+    if (!(input >> value) || !input.eof() || !std::isfinite(value)) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+std::optional<double> displayValue(double value, int precision)
+{
+    std::ostringstream output;
+    output.imbue(std::locale::classic());
+    output << std::setprecision(precision) << value;
+    return decimalValue(output.str());
+}
+
+bool matchesDuration(std::string_view text, std::chrono::milliseconds requested)
+{
+    const auto unit = text.find_first_not_of("0123456789.");
+    if (unit == std::string_view::npos) {
+        return false;
+    }
+    const auto value = decimalValue(text.substr(0, unit));
+    const auto suffix = text.substr(unit);
+    const double scale = suffix == "s" ? 1000. : suffix == "ms" ? 1. : suffix == "us" ? 0.001 : 0.000001;
+    const double expectedMillis = static_cast<double>(requested.count());
+    // tc prints delay and jitter with three significant digits in its chosen unit.
+    const auto expected = displayValue(expectedMillis / scale, 3);
+    return value && expected && *value == *expected;
+}
+
+bool matchesLoss(std::string_view text, const std::optional<domain::PacketLoss>& requested)
+{
+    std::string decimal = "0";
+    if (requested) {
+        decimal = std::to_string(requested->wholePercent);
+        if (!requested->fractionalDigits.empty()) {
+            decimal += '.' + requested->fractionalDigits;
+        }
+    }
+    const auto percent = decimalValue(decimal);
+    const auto value = decimalValue(text.substr(0, text.size() - 1));
+    if (!percent || !value) {
+        return false;
+    }
+    // Mirror tc's uint32 quantization followed by the six significant digits of %g.
+    constexpr double max = std::numeric_limits<std::uint32_t>::max();
+    const double encoded = std::rint((*percent / 100.) * max);
+    const auto expected = displayValue((100. * encoded) / max, 6);
+    return expected && *value == *expected;
 }
 
 std::string diagnostic(std::string_view text)
@@ -179,7 +240,14 @@ std::optional<NetworkError> TcNetworkController::modify(const ProcessCommand& co
     const auto result = runner_.run(sudoPath, arguments);
     const auto* exited = std::get_if<Exited>(&result.outcome);
     if (!exited || exited->code != 0) {
-        return processError(result, true);
+        auto error = processError(result, true);
+        const auto* runnerError = std::get_if<RunnerError>(&result.outcome);
+        if ((runnerError && runnerError->step != RunnerStep::Prepare) ||
+            std::holds_alternative<Signaled>(result.outcome)) {
+            return NetworkError{NetworkErrorKind::Unconfirmed,
+                                "write outcome unknown; inspect status before retrying: " + error.detail};
+        }
+        return error;
     }
     if (!blank(result.stderrText)) {
         return NetworkError{NetworkErrorKind::Unconfirmed, "tc reported a warning after the write; inspect status: " +
@@ -233,6 +301,13 @@ application::ApplyResult TcNetworkController::apply(const domain::NetworkInterfa
     if (!observed.status.effects || observed.hasOtherQueues || interfaceIndex_(interfaceName.c_str()) != index) {
         return NetworkError{NetworkErrorKind::Unconfirmed, "apply was not confirmed by the expected root netem state"};
     }
+    const auto& requested = settings.settings();
+    const auto& effects = *observed.status.effects;
+    if (!matchesDuration(effects.delay, requested.delay.value_or(domain::Delay::zero())) ||
+        !matchesDuration(effects.jitter, requested.jitter.value_or(domain::Jitter::zero())) ||
+        !matchesLoss(effects.loss, requested.loss)) {
+        return NetworkError{NetworkErrorKind::Unconfirmed, "observed netem effects do not match the request; inspect status"};
+    }
     return application::Applied{updated, *observed.status.effects};
 }
 
@@ -268,8 +343,9 @@ application::ResetResult TcNetworkController::reset(const domain::NetworkInterfa
         return NetworkError{NetworkErrorKind::Unconfirmed, "reset was not confirmed: " + error->detail};
     }
     const auto& observed = std::get<QdiscSnapshot>(after);
-    if (observed.status.effects || interfaceIndex_(interfaceName.c_str()) != index) {
-        return NetworkError{NetworkErrorKind::Unconfirmed, "reset did not confirm removal of the expected root netem"};
+    if (observed.status.effects || observed.hasOtherQueues || (observed.status.root && !observed.isDefaultRoot) ||
+        interfaceIndex_(interfaceName.c_str()) != index) {
+        return NetworkError{NetworkErrorKind::Unconfirmed, "reset did not confirm an inactive, supported root state"};
     }
     return application::ResetState::Removed;
 }
